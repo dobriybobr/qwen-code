@@ -2410,10 +2410,14 @@ describe('setup-java Maven cache stays on hosted runners', () => {
     String(runsOn ?? '').includes('self-hosted'),
   );
   it('finds every pool-capable setup-java step', () => {
-    expect(poolCapable.length).toBe(6);
+    expect(poolCapable.length).toBe(7);
   });
   it.each(poolCapable)('%s caches Maven only on hosted runners', (_, step) => {
-    expect(step.with?.cache).toBe(hostedOnly);
+    if (step.if === "${{ runner.environment != 'self-hosted' }}") {
+      expect(step.with?.cache).toBe('maven');
+    } else {
+      expect(step.with?.cache).toBe(hostedOnly);
+    }
   });
 });
 
