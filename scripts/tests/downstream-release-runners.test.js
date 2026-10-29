@@ -25,7 +25,8 @@ const routes = [
   ['build-and-publish-image', 'build-and-push-to-ghcr'],
 ];
 // The VSCode build is a matrix: only the universal leg is architecture-free.
-const matrixLeg = (file, id) => file === 'release-vscode-companion' && id === 'build';
+const matrixLeg = (file, id) =>
+  file === 'release-vscode-companion' && id === 'build';
 
 describe('downstream release pool', () => {
   it.each(routes)(
@@ -107,7 +108,9 @@ describe('downstream release pool', () => {
     for (const [file, id] of routes) {
       const steps = workflow(file).jobs[id].steps;
       const uses = steps.map((s) => s.uses);
-      const preflight = uses.indexOf('$/.github/actions/prepare-release-runner');
+      const preflight = uses.indexOf(
+        '$/.github/actions/prepare-release-runner',
+      );
       const checkout = uses.findIndex((u) =>
         u?.startsWith('actions/checkout@'),
       );

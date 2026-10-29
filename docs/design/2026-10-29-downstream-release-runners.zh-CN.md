@@ -9,48 +9,84 @@ CLI 发布后会并行触发 VSCode、SDK、Desktop、Managed Runtime、OSS、Ch
 
 ## 设计
 
-复用 ECS_RELEASE_HOST_RUNNER_ENABLED 和 ecs-qwen-release-host。SDK 集成、
-目标平台限定的 VSCode 构建及现有 x64 OSS 工具要求 Linux x64。开关未设置时保持 hosted。
-不按 workflow 建池，也不通过全局 concurrency 串行独立发布：GitHub 会替换该组
-更早的 pending run。少量隔离机器可以正常排队，容量按实际等待及执行时间调整；
-一个 runner 槽位不会让下游依赖关系变成串行。
+复用 ECS_RELEASE_HOST_RUNNER_ENABLED 和 ecs-qwen-release-host。开关未设置时
+保持 hosted。不按 workflow 建池，也不通过全局 concurrency 串行独立发布：
+GitHub 会替换该组更早的 pending run。少量隔离机器可以正常排队，容量按实际
+等待及执行时间调整；一个 runner 槽位不会让下游依赖关系变成串行。
 
-checkout 前，使用任务 token 从固定 workflow revision 下载初始化脚本到工作区外。
-校验并清空工作区，在 runner temp 隔离 Git、npm、gh、Docker 和 Maven 状态。
-使用预装 Node 22、任务私有 npm/OSS 工具及有超时的 JDK 安装。
-发布凭据不能运行在与不可信 PR 共享的机器上；label 本身不是安全边界，启用前
-必须有隔离机器。
+承载 release 专用 label 的 runner 是 ARM64，因此所有 release 专用 label 都
+不含架构组件。带 "x64" 不会回退到 hosted，而是永远匹配不上，任务一直排队到
+超时。只有确实与架构无关的任务才迁到这里。
 
-迁移 VSCode prepare/publish 和 Linux 构建、finalize、三个 OSS 同步、Desktop
-发布、Managed Runtime 发布、Chrome 构建和发布、GHCR 构建。已迁移的只读
-prepare 保持现状。macOS/Windows 及 Desktop Ubuntu 22.04 原生构建保留现有
-runner，维持签名、工具链和 glibc 兼容。
+checkout 前，使用任务 token 从固定 workflow revision 下载预检脚本到工作区外。
+这段逻辑由一个 composite action 统一承载，以 `$/.github/actions/...` 引用，
+从而在当前 commit 解析：用 `./` 需要先 checkout，而在持久机器上还会执行上一个
+任务残留在磁盘上的 action 目录。预检会规范化并清空工作区，拒绝经由符号链接
+组件解析或落在 runner 工作区之外的路径，然后在 runner temp 隔离 Git、npm、
+gh、Docker 和 Maven 状态，并断言 Node 22。迁移的任务使用预装 Node 22 和任务
+私有的 npm/OSS 工具。
+
+发布凭据不能运行在与不可信 PR 共享的机器上；label 本身不是安全边界。目前带
+release label 的 runner 进程仍然挂着共享池 label，所以启用开关的前提是机器级
+隔离，而不是只有 label 和工作区清理。
+
+迁移 VSCode prepare/publish 和 universal 构建腿、finalize、Desktop 发布、
+Chrome 构建和发布、GHCR 构建，以及音频预构建汇总任务。已迁移的只读 prepare
+保持现状。macOS/Windows 及 Desktop Ubuntu 22.04 原生构建保留现有 runner，
+维持签名、工具链和 glibc 兼容。VSCode 的路由按 `matrix.universal` 判断而不是
+`matrix.os`：universal 腿用 `--omit=optional` 打包，不含原生 node-pty；而
+原生 linux-x64 腿按构建主机解析原生依赖，保留 hosted。
+
+三个 OSS 同步和 Managed Runtime 发布**不**迁移。它们下载并执行硬编码的
+linux-amd64 ossutil，即使 label 匹配，在 ARM64 上也会 exec format 失败。
+按 `runner.arch` 选择该二进制及其校验和是独立改动，需要独立验证。
 
 SDK 增加可选 ECS producer，保留 hosted publisher。用 YAML anchor 共用构建
 步骤和单任务 hosted 回退路径，禁用 ECS 时不增加 hosted 排队。固定 producer
 源码 SHA，在同一次运行的 artifact 中交接包含版本化 manifest 的最终 npm
-tarball，通过 job outputs 返回版本信息。测试后重新复制所选 CLI 并写入元数据，禁止打包生命周期脚本。hosted
-禁用脚本并带 npm provenance 发布这个确切包。重试时跳过已发布的相同字节，
-拒绝不同字节。dry-run 不写外部状态，构建失败由独立任务上报。
+tarball，通过 job outputs 返回版本信息。测试后重新复制所选 CLI 并写入元数据，
+禁止打包生命周期脚本。hosted 禁用脚本并带 npm provenance 发布这个确切包。
+重试时跳过已发布的相同字节，拒绝不同字节。dry-run 不写外部状态，构建失败由
+独立任务上报。
+
+npm trusted publishing 和 provenance 要求云托管 runner，所以最终 npm 发布留在
+GitHub hosted 是契约要求，不是图省事。把 provenance publisher 挪到 self-hosted
+不会加快发布，只会让发布失败。
 
 手动触发的 Python/Java SDK 及混合 npm 发布的 Live Host publisher 不属于本次
-CLI 发布下游迁移，保留平台及认证契约；Live Host OSS 同步包含在内。
-普通 self-hosted 不承接 npm provenance publisher。
+CLI 发布下游迁移，保留平台及认证契约。
+
+## 音频预构建复用
+
+当所有构建输入一致时，发布可以复用此前一次成功的官方 main 发布产出的原生音频
+预构建产物。指纹覆盖音频包、依赖 lock、包管理器 pin、生产该产物的 workflow
+以及该辅助脚本本身。来源校验把候选限制为同仓库 main 发布的成功运行；查找、
+下载或载荷校验失败都会回退到重新构建。
+
+保留期在"选择"和"消费"两个时点用不同标准检查。选择时要求剩余保留期足以覆盖
+发布的其余阶段；消费时只要求产物尚未过期。如果在下游重复套用选择期余量，就会
+拒绝一个发布已经选定的产物——此时重新构建的任务已被跳过，没有任何回退。
+
+该复用不依赖 ECS_RELEASE_HOST_RUNNER_ENABLED，开关未设置时即可生效。
 
 ## 验证与上线
 
-更新 workflow 契约测试，增加初始化和 tarball fixture，运行 workflow lint、
+更新 workflow 契约测试，增加预检和 tarball fixture，运行 workflow lint、
 定向测试、build、typecheck、bundle，审查完整 diff。本地修改不执行真实发布、
-修改 runner 或启用开关。上线前需要隔离的 x64 容量、Node 22、SDK/镜像构建的
-Docker/QEMU/Buildx、Managed Runtime 的 Java 21/Maven，以及真实 Actions
-dry-run。Desktop 原生迁移先需要兼容镜像。
+修改 runner 或启用开关。
+
+启用开关需要按顺序满足：带 release label 的 runner 进程不再与 PR 任务共享池，
+且所在机器从不执行 PR 代码；这些任务依赖的工具齐备（Node 22、corepack/pnpm、
+gh、GNU realpath、unzip、zip、jq，以及镜像构建需要的 Docker）；以及一次真实
+Actions dry-run。Desktop 原生迁移先需要兼容镜像。音频复用不需要这些前提。
 
 ## 涉及文件
 
-.github/workflows 发布流程、.github/scripts 共用脚本、scripts/tests 的
-workflow 测试及 workflow 大小基线。
+.github/workflows 发布流程、.github/actions 下的共用预检 action、
+.github/scripts 共用脚本、scripts/tests 的 workflow 测试及 workflow 大小基线。
 
 ## 待确认
 
-隔离 x64 容量和实际 dry-run 结果由上线验收确认；已启用的 ECS 任务失败后不
-自动切回 hosted。
+隔离容量和实际 dry-run 结果由上线验收确认；已启用的 ECS 任务失败后不自动切回
+hosted。把 OSS 同步和 Managed Runtime 发布改成架构自适应被推迟，在那之前这部分
+下游仍然要付 hosted 排队成本。

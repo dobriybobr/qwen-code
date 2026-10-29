@@ -3860,7 +3860,11 @@ describe('release lane runner routing', () => {
         'vars',
         'fromJSON',
         `return (${audioPrebuildsYaml.jobs.collect['runs-on'].slice(3, -2)})`,
-      )({ repository }, { ECS_RELEASE_HOST_RUNNER_ENABLED: enabled }, JSON.parse);
+      )(
+        { repository },
+        { ECS_RELEASE_HOST_RUNNER_ENABLED: enabled },
+        JSON.parse,
+      );
     expect(route('true')).toEqual([
       'self-hosted',
       'linux',
@@ -3881,9 +3885,10 @@ describe('release lane runner routing', () => {
     expect(steps[0].uses).toBe('$/.github/actions/prepare-release-runner');
     expect(steps[1].name).toBe('Merge per-platform prebuilds');
     // The validator runs `node`, so the job needs Node on both runner kinds.
-    const node = steps.filter((s) =>
-      s.uses?.endsWith('.github/actions/self-hosted-node') ||
-      s.uses?.startsWith('actions/setup-node@'),
+    const node = steps.filter(
+      (s) =>
+        s.uses?.endsWith('.github/actions/self-hosted-node') ||
+        s.uses?.startsWith('actions/setup-node@'),
     );
     expect(node.map((s) => s.if)).toEqual([
       "${{ runner.environment == 'self-hosted' }}",

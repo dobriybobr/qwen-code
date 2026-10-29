@@ -21,12 +21,16 @@ releases from an older ref. The workflow implementation remains pinned to the
 workflow commit, as do the existing release helpers.
 
 Only artifacts with at least 48 hours of remaining retention from completed
-successful official `main` Release runs qualify. Lookup and trial download
-failures are cache misses. A reusable
+successful official `main` Release runs qualify for _selection_. Lookup and
+trial download failures are cache misses. A reusable
 artifact must contain nonempty regular `.node` files for all five supported
 targets, with no symlinks. A hit skips the native matrix and collection; the
 publisher independently checks the source run and fingerprint, downloads by
-artifact ID, and validates the payload again. A source artifact deleted after
+artifact ID, and validates the payload again. Those downstream checks require
+only that the artifact has not expired: re-applying the selection margin
+against a later clock would reject an artifact the release had already
+committed to, once the native matrix was skipped and no fallback remained.
+A source artifact deleted after
 selection fails publishing closed, like a missing same-run artifact.
 
 A miss runs the full matrix. Collection validates all targets and uploads the
