@@ -52,7 +52,10 @@ concurrency:
 
 jobs:
   build-sdk:
-    runs-on: ['self-hosted', 'linux', 'x64', 'ecs-qwen-release-host']
+    # The release-only runners are ARM64; this job only bundles and packs with
+    # Node, so it carries no architecture requirement. Scheduling is gated by
+    # the job's `if` below, not by this label.
+    runs-on: ['self-hosted', 'linux', 'ecs-qwen-release-host']
     environment: 'production-release'
     timeout-minutes: 90
     permissions:

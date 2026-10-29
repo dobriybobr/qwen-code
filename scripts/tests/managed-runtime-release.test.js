@@ -491,20 +491,16 @@ describe('Managed runtime publication gates', () => {
   });
 
   it('pins checkout and reproducible timestamps, and verifies the SDK before packaging the server', () => {
-    expect(step('Checkout the pinned source').with.ref).toBe(
-      '${{ needs.prepare.outputs.sha }}',
-    );
-    expect(step('Checkout the pinned source').with['persist-credentials']).toBe(
-      false,
-    );
+    expect(steps[0].with.ref).toBe('${{ needs.prepare.outputs.sha }}');
+    expect(steps[0].with['persist-credentials']).toBe(false);
     const tools = step('Checkout release tooling from the workflow revision');
     expect(tools.with).toEqual({
       ref: '${{ github.workflow_sha }}',
       path: '.qwen/managed-release-tools',
-      'sparse-checkout': 'scripts\n.github/scripts',
+      'sparse-checkout': 'scripts',
       'persist-credentials': false,
     });
-    expect(tools.uses).toBe(step('Checkout the pinned source').uses);
+    expect(tools.uses).toBe(steps[0].uses);
     for (const item of steps.filter((item) =>
       item.run?.includes('managed-runtime-release.js'),
     )) {

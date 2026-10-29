@@ -9,30 +9,33 @@ import { parse } from 'yaml';
 
 const workflow = (name) =>
   parse(readFileSync(`.github/workflows/${name}.yml`, 'utf8'));
+// Every release-only label must stay architecture-free: the runners carrying
+// ecs-qwen-release-host are ARM64, so an "x64" component would queue the job
+// until it times out. Jobs that genuinely need an amd64 host (the OSS mirrors
+// and the managed runtime, which execute a hardcoded linux-amd64 ossutil) are
+// deliberately not routed here.
 const routes = [
-  ['release-vscode-companion', 'prepare', false],
-  ['release-vscode-companion', 'build', true],
-  ['release-vscode-companion', 'publish', false],
-  ['finalize-release', 'finalize', false],
-  ['sync-release-to-oss', 'sync', true],
-  ['sync-desktop-to-oss', 'sync', true],
-  ['sync-live-host-to-oss', 'sync', true],
-  ['desktop-release', 'publish', false],
-  ['release-managed-runtime', 'release', true],
-  ['release-chrome-extension', 'build', false],
-  ['release-chrome-extension', 'publish', false],
-  ['build-and-publish-image', 'build-and-push-to-ghcr', false],
+  ['release-vscode-companion', 'prepare'],
+  ['release-vscode-companion', 'build'],
+  ['release-vscode-companion', 'publish'],
+  ['finalize-release', 'finalize'],
+  ['desktop-release', 'publish'],
+  ['release-chrome-extension', 'build'],
+  ['release-chrome-extension', 'publish'],
+  ['build-and-publish-image', 'build-and-push-to-ghcr'],
 ];
+// The VSCode build is a matrix: only the universal leg is architecture-free.
+const matrixLeg = (file, id) => file === 'release-vscode-companion' && id === 'build';
 
 describe('downstream release pool', () => {
   it.each(routes)(
     '%s / %s opts in to the isolated pool with a hosted fallback',
-    (file, id, x64) => {
+    (file, id) => {
       const job = workflow(file).jobs[id];
       const route = (
         enabled,
         repository = 'QwenLM/qwen-code',
-        os = 'ubuntu-latest',
+        matrix = { os: 'ubuntu-latest', universal: true },
       ) =>
         // Evaluate these fixed repository expressions for the supported routing cases.
         Function(
@@ -44,27 +47,32 @@ describe('downstream release pool', () => {
         )(
           { repository },
           { ECS_RELEASE_HOST_RUNNER_ENABLED: enabled },
-          { os },
+          matrix,
           JSON.parse,
         );
       expect(route('true')).toEqual([
         'self-hosted',
         'linux',
-        ...(x64 ? ['x64'] : []),
         'ecs-qwen-release-host',
       ]);
       expect([route(''), route('false'), route('true', 'fork/repo')]).toEqual(
-        id === 'build' && file === 'release-vscode-companion'
+        matrixLeg(file, id)
           ? ['ubuntu-latest', 'ubuntu-latest', 'ubuntu-latest']
           : [['ubuntu-latest'], ['ubuntu-latest'], ['ubuntu-latest']],
       );
-      if (id === 'build' && file === 'release-vscode-companion') {
-        expect(route('true', 'QwenLM/qwen-code', 'windows-latest')).toBe(
-          'windows-latest',
-        );
-        expect(route('true', 'QwenLM/qwen-code', 'macos-latest')).toBe(
-          'macos-latest',
-        );
+      if (matrixLeg(file, id)) {
+        // Native legs keep their own platforms, including the linux-x64 one:
+        // it resolves native dependencies for the host it builds on.
+        for (const os of ['windows-latest', 'macos-latest', 'macos-15-intel'])
+          expect(
+            route('true', 'QwenLM/qwen-code', { os, universal: false }),
+          ).toBe(os);
+        expect(
+          route('true', 'QwenLM/qwen-code', {
+            os: 'ubuntu-latest',
+            universal: false,
+          }),
+        ).toBe('ubuntu-latest');
       }
       const init = job.steps.findIndex(
         (s) => s.uses === '$/.github/actions/prepare-release-runner',
@@ -118,6 +126,19 @@ describe('downstream release pool', () => {
     expect(workflow('live-host-release').jobs.publish['runs-on']).toBe(
       'ubuntu-latest',
     );
+    // These execute a hardcoded linux-amd64 ossutil, so they cannot ride the
+    // ARM64 release-only pool and must stay on their hosted runners until the
+    // download selects a binary for the host architecture.
+    for (const [file, id] of [
+      ['sync-release-to-oss', 'sync'],
+      ['sync-desktop-to-oss', 'sync'],
+      ['sync-live-host-to-oss', 'sync'],
+      ['release-managed-runtime', 'release'],
+    ]) {
+      const text = readFileSync(`.github/workflows/${file}.yml`, 'utf8');
+      expect(text).toContain('linux-amd64.zip');
+      expect(workflow(file).jobs[id]['runs-on']).toBe('ubuntu-latest');
+    }
   });
 
   it('isolates persistent tool and credential state', () => {
@@ -134,17 +155,6 @@ describe('downstream release pool', () => {
       'MAVEN_OPTS',
     ])
       expect(script).toContain(setting);
-    for (const file of [
-      'sync-release-to-oss',
-      'sync-desktop-to-oss',
-      'sync-live-host-to-oss',
-      'release-managed-runtime',
-    ]) {
-      const text = readFileSync(`.github/workflows/${file}.yml`, 'utf8');
-      expect(text).not.toContain('HOME}/.local/bin');
-      expect(text).not.toContain('$HOME/.local/bin');
-      expect(text).toContain('${RUNNER_TEMP}/release-tools/bin');
-    }
   });
 });
 
@@ -156,6 +166,14 @@ describe('SDK build/publish handoff', () => {
     expect(builder.if).toContain(
       "vars.ECS_RELEASE_HOST_RUNNER_ENABLED == 'true'",
     );
+    // The builder's label is a literal array rather than a switched
+    // expression, so the arch-free contract needs its own assertion: the
+    // release-only runners are ARM64 and this job only bundles with Node.
+    expect(builder['runs-on']).toEqual([
+      'self-hosted',
+      'linux',
+      'ecs-qwen-release-host',
+    ]);
     expect(builder.permissions).toEqual({ contents: 'read' });
     expect(
       builder.steps.find((s) => s.name === 'Checkout').with[

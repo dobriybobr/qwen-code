@@ -43,7 +43,7 @@ jobs:
   sync:
     name: 'Mirror Qwen Code Desktop to Aliyun OSS'
     if: "${{ github.repository == 'QwenLM/qwen-code' && (github.ref == 'refs/heads/main' || inputs.follows_release) }}"
-    runs-on: '${{ (github.repository == ''QwenLM/qwen-code'' && vars.ECS_RELEASE_HOST_RUNNER_ENABLED == ''true'') && fromJSON(''["self-hosted", "linux", "x64", "ecs-qwen-release-host"]'') || fromJSON(''["ubuntu-latest"]'') }}'
+    runs-on: 'ubuntu-latest'
     timeout-minutes: 90
     environment:
       name: 'production-release'
@@ -51,8 +51,6 @@ jobs:
       actions: 'read'
       contents: 'read'
     steps:
-      - uses: '$/.github/actions/prepare-release-runner'
-
       - name: 'Checkout'
         uses: 'actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10' # v6.0.3
 
@@ -151,11 +149,11 @@ jobs:
           ossutil_path="$(find "$tmp_dir" -type f \( -name 'ossutil' -o -name 'ossutil64' \) -print -quit)"
           if [[ -z "$ossutil_path" ]]; then echo '::error::ossutil binary not found'; exit 1; fi
           chmod +x "$ossutil_path"
-          mkdir -p "${RUNNER_TEMP}/release-tools/bin"
-          install -m 0755 "$ossutil_path" "${RUNNER_TEMP}/release-tools/bin/ossutil"
-          echo "${RUNNER_TEMP}/release-tools/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$ossutil_path" "$HOME/.local/bin/ossutil"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           rm -rf "$tmp_dir"
-          "${RUNNER_TEMP}/release-tools/bin/ossutil" >/dev/null
+          "$HOME/.local/bin/ossutil" >/dev/null
 
       - name: 'Configure Aliyun OSS credentials'
         env:

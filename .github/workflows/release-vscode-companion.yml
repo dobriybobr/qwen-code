@@ -232,7 +232,13 @@ jobs:
             target: ''
             universal: true
 
-    runs-on: '${{ (github.repository == ''QwenLM/qwen-code'' && vars.ECS_RELEASE_HOST_RUNNER_ENABLED == ''true'' && matrix.os == ''ubuntu-latest'') && fromJSON(''["self-hosted", "linux", "x64", "ecs-qwen-release-host"]'') || matrix.os }}'
+    # Only the universal leg can leave the hosted pool: it packages with
+    # --omit=optional, so it carries no native node-pty and does not depend on
+    # the build host's architecture. The linux-x64 leg resolves native
+    # dependencies for the host it builds on and stays hosted until that
+    # selection is explicitly cross-target. The release-only runners are ARM64,
+    # so the label carries no architecture component.
+    runs-on: '${{ (github.repository == ''QwenLM/qwen-code'' && vars.ECS_RELEASE_HOST_RUNNER_ENABLED == ''true'' && matrix.universal) && fromJSON(''["self-hosted", "linux", "ecs-qwen-release-host"]'') || matrix.os }}'
     permissions:
       contents: 'read'
 

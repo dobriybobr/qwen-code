@@ -50,11 +50,11 @@
 362377 qwen-triage.yml
 15726 release-chrome-extension.yml
 26801 release-managed-agent-reference.yml
-14593 release-managed-runtime.yml
+13464 release-managed-runtime.yml
 11950 release-sdk-java.yml
 22345 release-sdk-python.yml
-31073 release-sdk.yml
-17532 release-vscode-companion.yml
+31270 release-sdk.yml
+17941 release-vscode-companion.yml
 50538 release.yml
 44285 repo-hygiene.yml
 1079 scorecard-monthly.yml
@@ -66,9 +66,9 @@
 6777 serve-ab-publish.yml
 20096 serve-ab.yml
 2641 stale.yml
-12266 sync-desktop-to-oss.yml
-10338 sync-live-host-to-oss.yml
-11693 sync-release-to-oss.yml
+11328 sync-desktop-to-oss.yml
+10018 sync-live-host-to-oss.yml
+11206 sync-release-to-oss.yml
 22589 tui-parity.yml
 7187 update-ecs-runner-qwen.yml
 6206 verify-landlock-helper.yml
