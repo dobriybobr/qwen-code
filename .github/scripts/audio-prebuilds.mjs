@@ -90,18 +90,25 @@ export function validateAudioPrebuilds(directory) {
   }
 }
 
+// Selection demands enough retention to outlive the rest of the release;
+// consumption only demands that the bytes are still there. Re-applying the
+// margin downstream would reject an artifact that prepare already committed
+// to, after the fresh-build job was skipped and with no fallback left.
+export const AUDIO_SELECTION_MARGIN_MS = 48 * 60 * 60 * 1000;
+
 export async function verifyAudioArtifact(
   github,
   repo,
   artifact,
   key,
   now = Date.now(),
+  marginMs = 0,
 ) {
   if (
     !key ||
     artifact.name !== `audio-capture-prebuilds-${key}` ||
     artifact.expired ||
-    !(Date.parse(artifact.expires_at) >= now + 48 * 60 * 60 * 1000) ||
+    !(Date.parse(artifact.expires_at) >= now + marginMs) ||
     artifact.workflow_run?.head_branch !== 'main' ||
     artifact.workflow_run.repository_id !==
       artifact.workflow_run.head_repository_id
@@ -141,7 +148,14 @@ export async function findAudioArtifact(github, repo, key, warn) {
     });
     for (const artifact of data.artifacts) {
       try {
-        return await verifyAudioArtifact(github, repo, artifact, key);
+        return await verifyAudioArtifact(
+          github,
+          repo,
+          artifact,
+          key,
+          Date.now(),
+          AUDIO_SELECTION_MARGIN_MS,
+        );
       } catch (error) {
         warn(`Skipping audio artifact ${artifact.id}: ${error.message}`);
       }

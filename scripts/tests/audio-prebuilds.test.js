@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AUDIO_SELECTION_MARGIN_MS,
   AUDIO_TARGETS,
   audioPrebuildKey,
   findAudioArtifact,
@@ -236,7 +237,7 @@ describe('audio artifact provenance', () => {
   it.each([
     ['expired', true],
     ['expires_at', 'invalid'],
-    ['expires_at', new Date(Date.now() + 1000).toISOString()],
+    ['expires_at', new Date(Date.now() - 1000).toISOString()],
     ['name', 'other'],
   ])('rejects artifact %s=%s', async (field, value) => {
     const f = fixture();
@@ -244,6 +245,45 @@ describe('audio artifact provenance', () => {
     await expect(
       verifyAudioArtifact(f.github, repo, f.artifact, 'key'),
     ).rejects.toThrow();
+  });
+  it('requires selection headroom but consumes any unexpired artifact', async () => {
+    const f = fixture();
+    const now = Date.parse('2026-10-29T00:00:00Z');
+    // Just over the selection margin: chosen by prepare, then consumed later.
+    f.artifact.expires_at = new Date(
+      now + AUDIO_SELECTION_MARGIN_MS + 60_000,
+    ).toISOString();
+    await expect(
+      verifyAudioArtifact(
+        f.github,
+        repo,
+        f.artifact,
+        'key',
+        now,
+        AUDIO_SELECTION_MARGIN_MS,
+      ),
+    ).resolves.toEqual({ artifact_id: 12, run_id: 34 });
+    // The downstream consumers re-verify after the release has already
+    // committed to reuse and skipped the fresh build, so they must not
+    // re-apply the margin: the same artifact still has ~48h left.
+    await expect(
+      verifyAudioArtifact(f.github, repo, f.artifact, 'key', now + 120_000),
+    ).resolves.toEqual({ artifact_id: 12, run_id: 34 });
+    // Too thin to survive the release: never selected in the first place.
+    f.artifact.expires_at = new Date(now + 60_000).toISOString();
+    await expect(
+      verifyAudioArtifact(
+        f.github,
+        repo,
+        f.artifact,
+        'key',
+        now,
+        AUDIO_SELECTION_MARGIN_MS,
+      ),
+    ).rejects.toThrow();
+    await expect(
+      findAudioArtifact(f.github, repo, 'key', vi.fn()),
+    ).resolves.toBeUndefined();
   });
   it.each([
     ['conclusion', 'failure'],

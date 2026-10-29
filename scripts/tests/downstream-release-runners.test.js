@@ -67,16 +67,9 @@ describe('downstream release pool', () => {
         );
       }
       const init = job.steps.findIndex(
-        (s) => s.name === 'Prepare isolated release runner',
+        (s) => s.uses === '$/.github/actions/prepare-release-runner',
       );
       expect(init).toBe(id === 'build-and-push-to-ghcr' ? 1 : 0);
-      const step = job.steps[init];
-      expect(step['working-directory']).toBe('${{ runner.temp }}');
-      expect(step.env.WORKFLOW_SHA).toBe('${{ github.workflow_sha }}');
-      expect(step.run).toContain('set -euo pipefail');
-      expect(step.run).toContain('export GH_CONFIG_DIR="$bootstrap/gh"');
-      expect(step.run).toContain('?ref=${WORKFLOW_SHA}');
-      expect(step.run).toContain('bash "$bootstrap/prepare-release-runner.sh"');
       for (const setup of job.steps.filter((s) =>
         s.uses?.startsWith('actions/setup-node@'),
       )) {
@@ -84,6 +77,36 @@ describe('downstream release pool', () => {
       }
     },
   );
+
+  // The preflight wipes the workspace before actions/checkout, so it must use
+  // the '$/' self-repository reference: a './' local action resolves against
+  // GITHUB_WORKSPACE and would need a checkout first (and on a persistent
+  // machine would execute whatever tree the previous job left behind).
+  it('runs the shared preflight from the running commit, before checkout', () => {
+    const action = parse(
+      readFileSync('.github/actions/prepare-release-runner/action.yml', 'utf8'),
+    );
+    const [step] = action.runs.steps;
+    expect(action.runs.using).toBe('composite');
+    expect(step.if).toContain("runner.environment == 'self-hosted'");
+    expect(step['working-directory']).toBe('${{ runner.temp }}');
+    expect(step.env.WORKFLOW_SHA).toBe('${{ github.workflow_sha }}');
+    expect(step.run).toContain('set -euo pipefail');
+    expect(step.run).toContain('export GH_CONFIG_DIR="$bootstrap/gh"');
+    expect(step.run).toContain('?ref=${WORKFLOW_SHA}');
+    expect(step.run).toContain('bash "$bootstrap/prepare-release-runner.sh"');
+
+    for (const [file, id] of routes) {
+      const steps = workflow(file).jobs[id].steps;
+      const uses = steps.map((s) => s.uses);
+      const preflight = uses.indexOf('$/.github/actions/prepare-release-runner');
+      const checkout = uses.findIndex((u) =>
+        u?.startsWith('actions/checkout@'),
+      );
+      expect(preflight).toBeGreaterThanOrEqual(0);
+      if (checkout !== -1) expect(preflight).toBeLessThan(checkout);
+    }
+  });
 
   it('keeps incompatible native builds and npm provenance publishers hosted', () => {
     expect(workflow('desktop-release').jobs.build['runs-on']).toBe(
