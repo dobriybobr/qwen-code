@@ -132,6 +132,8 @@ describe('Live Host OSS mirror workflow', () => {
       getWorkflowJob(syncWorkflow, 'sync'),
       'Install ossutil',
     );
-    expect(install).toContain('"$HOME/.local/bin/ossutil" >/dev/null');
+    expect(install).toContain(
+      '"${RUNNER_TEMP}/release-tools/bin/ossutil" >/dev/null',
+    );
   });
 });
