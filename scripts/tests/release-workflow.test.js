@@ -3850,34 +3850,50 @@ describe('release lane runner routing', () => {
   });
 
   it('keeps prebuild collection fail-closed on the release-only pool', () => {
-    // collect rides the same opt-in ecs-qwen-release-host lane as build_release,
-    // so the runs-on expression must keep the repository condition and the
-    // hosted fallback that keep forks and the unset default on ubuntu-latest.
-    expect(audioPrebuildsYaml.jobs.collect['runs-on']).toContain(
-      "github.repository == 'QwenLM/qwen-code'",
-    );
-    expect(audioPrebuildsYaml.jobs.collect['runs-on']).toContain(
-      "vars.ECS_RELEASE_HOST_RUNNER_ENABLED == 'true'",
-    );
-    expect(audioPrebuildsYaml.jobs.collect['runs-on']).toContain(
+    // collect rides the same opt-in ecs-qwen-release-host lane as build_release.
+    // Resolve the expression instead of substring-matching it: a substring check
+    // still passes with an "x64" component in the label, and the release-only
+    // runners are ARM64, so that pin would queue until the job times out.
+    const route = (enabled, repository = 'QwenLM/qwen-code') =>
+      Function(
+        'github',
+        'vars',
+        'fromJSON',
+        `return (${audioPrebuildsYaml.jobs.collect['runs-on'].slice(3, -2)})`,
+      )({ repository }, { ECS_RELEASE_HOST_RUNNER_ENABLED: enabled }, JSON.parse);
+    expect(route('true')).toEqual([
+      'self-hosted',
+      'linux',
       'ecs-qwen-release-host',
-    );
-    expect(audioPrebuildsYaml.jobs.collect['runs-on']).toContain(
-      'ubuntu-latest',
-    );
+    ]);
+    // Forks and the unset default stay hosted.
+    expect([route(''), route('false'), route('true', 'fork/repo')]).toEqual([
+      ['ubuntu-latest'],
+      ['ubuntu-latest'],
+      ['ubuntu-latest'],
+    ]);
     // On the persistent release-host workspace, download-artifact's
     // merge-multiple merges into existing paths, so a stale prebuilds/ tree
-    // from a previous release would leak into the merged artifact. The wipe
-    // must stay first and self-hosted-only; dropping it (or reordering it
-    // after the merge) re-opens that leak.
-    const [wipe, ...rest] = audioPrebuildsYaml.jobs.collect.steps;
-    expect(wipe.name).toBe('Clear stale prebuilds (self-hosted)');
-    expect(wipe.if).toBe("${{ runner.environment == 'self-hosted' }}");
-    expect(wipe['working-directory']).toBe('${{ runner.temp }}');
-    expect(wipe.run).toBe(
-      'rm -rf -- "${GITHUB_WORKSPACE}/packages/audio-capture/prebuilds"',
+    // from a previous release would leak into the merged artifact. The shared
+    // preflight wipes the workspace with path containment and asserts Node 22;
+    // it must stay ahead of the merge, or that leak re-opens.
+    const steps = audioPrebuildsYaml.jobs.collect.steps;
+    expect(steps[0].uses).toBe('$/.github/actions/prepare-release-runner');
+    expect(steps[1].name).toBe('Merge per-platform prebuilds');
+    // The validator runs `node`, so the job needs Node on both runner kinds.
+    const node = steps.filter((s) =>
+      s.uses?.endsWith('.github/actions/self-hosted-node') ||
+      s.uses?.startsWith('actions/setup-node@'),
     );
-    expect(rest[0].name).toBe('Merge per-platform prebuilds');
+    expect(node.map((s) => s.if)).toEqual([
+      "${{ runner.environment == 'self-hosted' }}",
+      "${{ runner.environment != 'self-hosted' }}",
+    ]);
+    const validate = steps.findIndex((s) =>
+      s.run?.includes('audio-prebuilds.mjs validate'),
+    );
+    for (const entry of node)
+      expect(steps.indexOf(entry)).toBeLessThan(validate);
   });
 });
 
